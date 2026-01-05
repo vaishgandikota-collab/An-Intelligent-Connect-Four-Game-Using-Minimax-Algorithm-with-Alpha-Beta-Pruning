@@ -1,0 +1,267 @@
+import time
+import copy
+import tkinter as tk
+from tkinter import messagebox
+
+# -------------------- CONSTANTS --------------------
+ROW_COUNT = 6
+COLUMN_COUNT = 7
+
+PLAYER_PIECE = 1
+AI_PIECE = 2
+
+EMPTY = 0
+WINDOW_LENGTH = 4
+AI_SEARCH_DEPTH = 5
+
+# Stats
+search_stats = {
+    "nodes_expanded": 0,
+    "time": 0,
+    "score": 0
+}
+
+# -------------------- BOARD FUNCTIONS --------------------
+def create_board():
+    return [[0] * COLUMN_COUNT for _ in range(ROW_COUNT)]
+
+def drop_piece(board, row, col, piece):
+    board[row][col] = piece
+
+def is_valid_location(board, col):
+    return board[ROW_COUNT - 1][col] == 0
+
+def get_next_open_row(board, col):
+    for r in range(ROW_COUNT):
+        if board[r][col] == 0:
+            return r
+
+def get_valid_locations(board):
+    return [c for c in range(COLUMN_COUNT) if is_valid_location(board, c)]
+
+# -------------------- WIN CHECK --------------------
+def winning_move(board, piece):
+    # Horizontal
+    for r in range(ROW_COUNT):
+        for c in range(COLUMN_COUNT - 3):
+            if all(board[r][c+i] == piece for i in range(4)):
+                return True
+
+    # Vertical
+    for c in range(COLUMN_COUNT):
+        for r in range(ROW_COUNT - 3):
+            if all(board[r+i][c] == piece for i in range(4)):
+                return True
+
+    # Positive Diagonal
+    for r in range(ROW_COUNT - 3):
+        for c in range(COLUMN_COUNT - 3):
+            if all(board[r+i][c+i] == piece for i in range(4)):
+                return True
+
+    # Negative Diagonal
+    for r in range(3, ROW_COUNT):
+        for c in range(COLUMN_COUNT - 3):
+            if all(board[r-i][c+i] == piece for i in range(4)):
+                return True
+
+    return False
+
+# -------------------- HEURISTIC EVALUATION --------------------
+def evaluate_window(window, piece):
+    score = 0
+    opp_piece = PLAYER_PIECE if piece == AI_PIECE else AI_PIECE
+
+    if window.count(piece) == 4:
+        score += 1000000
+    elif window.count(piece) == 3 and window.count(EMPTY) == 1:
+        score += 50
+    elif window.count(piece) == 2 and window.count(EMPTY) == 2:
+        score += 5
+
+    if window.count(opp_piece) == 3 and window.count(EMPTY) == 1:
+        score -= 40
+
+    return score
+
+def score_position(board, piece):
+    score = 0
+
+    # Center column
+    center_array = [board[r][COLUMN_COUNT // 2] for r in range(ROW_COUNT)]
+    score += center_array.count(piece) * 3
+
+    # Horizontal
+    for r in range(ROW_COUNT):
+        row_array = board[r]
+        for c in range(COLUMN_COUNT - 3):
+            window = row_array[c:c+WINDOW_LENGTH]
+            score += evaluate_window(window, piece)
+
+    # Vertical
+    for c in range(COLUMN_COUNT):
+        col_array = [board[r][c] for r in range(ROW_COUNT)]
+        for r in range(ROW_COUNT - 3):
+            window = col_array[r:r+WINDOW_LENGTH]
+            score += evaluate_window(window, piece)
+
+    # Positive Diagonal
+    for r in range(ROW_COUNT - 3):
+        for c in range(COLUMN_COUNT - 3):
+            window = [board[r+i][c+i] for i in range(WINDOW_LENGTH)]
+            score += evaluate_window(window, piece)
+
+    # Negative Diagonal
+    for r in range(3, ROW_COUNT):
+        for c in range(COLUMN_COUNT - 3):
+            window = [board[r-i][c+i] for i in range(WINDOW_LENGTH)]
+            score += evaluate_window(window, piece)
+
+    return score
+
+def is_terminal_node(board):
+    return winning_move(board, PLAYER_PIECE) or winning_move(board, AI_PIECE) or len(get_valid_locations(board)) == 0
+
+# -------------------- MINIMAX WITH ALPHA-BETA --------------------
+def minimax(board, depth, alpha, beta, maximizing_player):
+    search_stats["nodes_expanded"] += 1
+    valid_locations = get_valid_locations(board)
+    terminal = is_terminal_node(board)
+
+    if depth == 0 or terminal:
+        if terminal:
+            if winning_move(board, AI_PIECE):
+                return (None, 100000000000)
+            elif winning_move(board, PLAYER_PIECE):
+                return (None, -100000000000)
+            else:
+                return (None, 0)
+        else:
+            return (None, score_position(board, AI_PIECE))
+
+    if maximizing_player:
+        value = -float("inf")
+        best_col = valid_locations[0]
+        for col in valid_locations:
+            row = get_next_open_row(board, col)
+            temp_board = copy.deepcopy(board)
+            drop_piece(temp_board, row, col, AI_PIECE)
+            new_score = minimax(temp_board, depth-1, alpha, beta, False)[1]
+            if new_score > value:
+                value = new_score
+                best_col = col
+            alpha = max(alpha, value)
+            if alpha >= beta:
+                break
+        return best_col, value
+
+    else:
+        value = float("inf")
+        best_col = valid_locations[0]
+        for col in valid_locations:
+            row = get_next_open_row(board, col)
+            temp_board = copy.deepcopy(board)
+            drop_piece(temp_board, row, col, PLAYER_PIECE)
+            new_score = minimax(temp_board, depth-1, alpha, beta, True)[1]
+            if new_score < value:
+                value = new_score
+                best_col = col
+            beta = min(beta, value)
+            if alpha >= beta:
+                break
+        return best_col, value
+
+# -------------------- AI MOVE --------------------
+def find_best_move(board, depth):
+    search_stats["nodes_expanded"] = 0
+    start = time.time()
+    col, score = minimax(board, depth, -float("inf"), float("inf"), True)
+    end = time.time()
+
+    search_stats["time"] = round(end - start, 4)
+    search_stats["score"] = score
+
+    return col
+
+# -------------------- GUI --------------------
+class ConnectFourGUI:
+    def __init__(self, master):
+        self.master = master
+        master.title("Connect Four - Minimax AI")
+
+        self.board = create_board()
+        self.turn = PLAYER_PIECE
+        self.game_over = False
+
+        self.canvas = tk.Canvas(master, width=700, height=600, bg="blue")
+        self.canvas.pack()
+        self.canvas.bind("<Button-1>", self.human_move)
+
+        self.status = tk.Label(master, text="", font=("Arial", 12))
+        self.status.pack()
+
+        self.draw_board()
+
+    def draw_board(self):
+        self.canvas.delete("all")
+        for c in range(COLUMN_COUNT):
+            for r in range(ROW_COUNT):
+                x1 = c * 100 + 5
+                y1 = 600 - (r + 1) * 100 + 5
+                x2 = x1 + 90
+                y2 = y1 + 90
+
+                if self.board[r][c] == PLAYER_PIECE:
+                    color = "red"
+                elif self.board[r][c] == AI_PIECE:
+                    color = "yellow"
+                else:
+                    color = "white"
+
+                self.canvas.create_oval(x1, y1, x2, y2, fill=color)
+
+    def human_move(self, event):
+        if self.game_over:
+            return
+
+        col = event.x // 100
+        if is_valid_location(self.board, col):
+            row = get_next_open_row(self.board, col)
+            drop_piece(self.board, row, col, PLAYER_PIECE)
+
+            if winning_move(self.board, PLAYER_PIECE):
+                self.draw_board()
+                messagebox.showinfo("Game Over", "🎉 You Win!")
+                self.game_over = True
+                return
+
+            self.turn = AI_PIECE
+            self.draw_board()
+            self.master.after(500, self.ai_move)
+
+    def ai_move(self):
+        if self.game_over:
+            return
+
+        col = find_best_move(self.board, AI_SEARCH_DEPTH)
+        if is_valid_location(self.board, col):
+            row = get_next_open_row(self.board, col)
+            drop_piece(self.board, row, col, AI_PIECE)
+
+            if winning_move(self.board, AI_PIECE):
+                self.draw_board()
+                messagebox.showinfo("Game Over", "🤖 AI Wins!")
+                self.game_over = True
+                return
+
+        self.turn = PLAYER_PIECE
+        self.draw_board()
+        self.status.config(
+            text=f"Nodes: {search_stats['nodes_expanded']} | Time: {search_stats['time']}s | Score: {search_stats['score']}"
+        )
+
+# -------------------- MAIN --------------------
+if __name__ == "__main__":
+    root = tk.Tk()
+    game = ConnectFourGUI(root)
+    root.mainloop()
